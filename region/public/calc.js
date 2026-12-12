@@ -66,7 +66,8 @@
   // ---------- 관심 그룹: [{ id, name, items: [{ lawd, k, a, t }] }] (t: 평형=전용㎡ 버림, null이면 모든 평형) ----------
   var GROUP_MAX = 8; // 그래프 색 수
   function sameItem(x, y) { return x.lawd === y.lawd && x.k === y.k && (x.t == null ? null : x.t) === (y.t == null ? null : y.t); }
-  function matchItem(r, it) { return r.k === it.k && (it.t == null || areaType(r.ar) === it.t); }
+  // it.k가 예전 캐시의 단지 일련번호(aptSeq)여도 행의 s로 맞춘다
+  function matchItem(r, it) { return (r.k === it.k || (r.s != null && r.s === it.k)) && (it.t == null || areaType(r.ar) === it.t); }
   // 그룹에 담기. gid가 없으면 name으로 새 그룹. 결과 { groups, id, error? } - 원본은 바꾸지 않음
   function addGroupItem(groups, gid, name, item, newId) {
     var list = JSON.parse(JSON.stringify(groups || []));

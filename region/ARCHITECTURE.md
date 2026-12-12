@@ -17,12 +17,13 @@ localStorage: 관심 지역·그룹·테마·마지막 지역
 
 | 경로 | 메서드 | 로그인 | 하는 일 | 주요 응답 |
 |---|---|---|---|---|
-| `/api/login` | POST(JSON) | - | 비밀번호 확인 → 90일 쿠키. IP당 1분 5번(`LOGIN_LIMITER`) | 200 / 401 틀림 / 415 JSON 아님 / 429 |
+| `/api/login` | POST(JSON) | - | 비밀번호 확인 → 90일 쿠키. IP당 1분 5번, 맞는 시도도 셈(`LOGIN_LIMITER`) | 200 / 401 틀림 / 415 JSON 아님 / 429 |
 | `/api/logout` | POST | - | 쿠키 지우기 | 200 |
 | `/api/me` | GET | 필요 | 로그인 확인 + 서비스키 설정 여부 | `{ok, keyConfigured}` / 401 `login_required` / 503 `access_not_configured` |
-| `/api/trades?lawd=&ym=` | GET | 필요 | 시군구 5자리 x 계약월(YYYYMM) 하나의 거래 | `{ok, cached, lawd, ym, fetchedAt, service, totalCount, dropped, rows}` / 400 / 503 `key_not_configured` / 502 공공데이터포털 오류 |
+| `/api/trades?lawd=&ym=` | GET | 필요 | 시군구 5자리 x 계약월(YYYYMM) 하나의 거래 | `{ok, cached, lawd, ym, fetchedAt, service, totalCount, dropped, truncated, rows}` / 400 / 503 `key_not_configured` / 502 공공데이터포털 오류 / 504 `timeout` |
 
-- `handleTrades` → `molit.getMonthText`(KV 확인) → 없으면 `fetchMonth`(상세 자료 → 거절되면 기본 자료, https → 막히면 http, 1,000건씩 최대 10쪽) → `toRows` → KV 저장(최근 3개월 12시간, 그 이전 30일).
+- `handleTrades` → `molit.getMonthText`(KV 확인) → 없으면 `fetchMonth`(상세 자료 → 거절되면 기본 자료, https → **연결 실패일 때만** 그 요청 한 번 http(시간 초과는 504), 1,000건씩 최대 10쪽) → `toRows` → KV 저장(최근 3개월 12시간, 그 이전 30일, 0건·잘린 달 6시간).
+- 처리 못 한 오류도 `fetch`의 바깥 `try`가 JSON 500(`internal`)으로 바꾼다(Cloudflare 오류 페이지 대신).
 - 응답 몸통은 KV에 저장된 JSON 문자열 앞에 `ok`·`cached`만 붙인 것(다시 해석하지 않아 CPU 절약).
 - `index.js`가 내보내는 이름은 모두 진입점으로 보이므로 상수·도우미는 `molit.js`/`session.js`에 둔다.
 - `ALLOW_NO_ACCESS=1`(로컬 전용)이면 비밀번호 없이 통과, `MOLIT_ORIGIN`(로컬 전용)이면 가짜 API 서버로 요청.
@@ -52,12 +53,13 @@ localStorage: 관심 지역·그룹·테마·마지막 지역
 | `public/index.html`, `app.css` | 화면 뼈대, 라이트/다크 변수 | 색은 CSS 변수(`--accent` 등) - 그래프도 이 값을 읽음 |
 
 ### 거래 행 모양(`molit.normalizeItem` → `calc.js` 전체가 이 모양을 씀)
-`{ d:'2026-11-03', u:법정동, a:단지명, j:지번, ar:전용㎡, f:층, p:만원, by:건축년도, k:단지키, dn?:동, x?:해제일|'해제', g?:1(직거래), rg?:등기일 }`
-- `k`: 상세 자료면 `aptSeq`, 기본 자료면 `시군구|법정동|지번|단지명`.
+`{ d:'2026-11-03', u:법정동, a:단지명, j:지번, ar:전용㎡, f:층, p:만원, by:건축년도, k:단지키, s?:aptSeq, dn?:동, x?:해제일|'해제', g?:1(직거래), rg?:등기일 }`
+- `k`: 두 서비스 공통 `시군구|법정동|지번|단지명`(캐시 `v2`부터). `s`: 상세 자료의 `aptSeq` - 캐시 `v1` 때 저장된 관심 그룹 항목(`k`가 aptSeq)을 `calc.matchItem`이 이걸로 맞춘다.
 - 평형(면적 타입) = `Math.floor(ar)`(84.97 → 84).
 
 ### 화면 상태(`app.js` `state`)와 저장소
-- `state.rows`: 지금 지역의 기간 전체 거래. `monthMem['lawd:ym']`: 받은 달 자료를 탭 안에서 10분 재사용(관심 그룹이 다른 구를 받을 때 공유).
+- `state.rows`: 지금 지역의 기간 전체 거래. `monthMem['lawd:ym']`: 받은 달 자료를 탭 안에서 10분 재사용(관심 그룹이 다른 구를 받을 때 공유). `inflight['lawd:ym']`: 받는 중인 요청 - 지역 조회와 그룹이 같은 달을 동시에 요청해도 한 번만.
+- 관심 그룹은 자료가 10분 지나 만료되면 탭을 열 때 다시 받는다(받는 중이면 기다림, 실패한 달은 10분 안에는 "다시 불러오기" 링크로만).
 - localStorage 키: `aptFavs`(관심 지역), `aptGroups`(관심 그룹 `[{id,name,items:[{lawd,k,a,t}]}]`, `t=null`은 전체 평형), `aptLast`(마지막 지역·기간), `aptChartOn`(그래프 켜기), `aptTheme`(`auto|light|dark`).
 - 화면 상수: `PAGE`(표 한 번에 200줄), `MEM_TTL`, `SERIES_COLORS`(8색 = 그룹 최대 8개, `calc.GROUP_MAX`), `LOAN_LINE`(25억 대출 기준선).
 
@@ -74,15 +76,18 @@ localStorage: 관심 지역·그룹·테마·마지막 지역
 | 계약월 검사 | 2006년~이번 달(한국 시간), 최근 3개월 판정 | `validYm`, `isRecentMonth` |
 | 로그인 없으면 401 | 비밀번호 미설정 503, 정적 파일은 공개 | `checkAccess` |
 | 로그인 | 맞으면 쿠키, 틀리면 401, JSON 아니면 415 | `handleLogin`, `session.js` |
+| 로그인 몸통 이상 | `null`·숫자 몸통도 401, 처리 못 한 오류는 JSON 500 | `handleLogin`, `fetch` 바깥 `try` |
 | `/api/trades` 입력 검사 | 잘못된 코드·월 400, 서비스키 없음 503 | `handleTrades` |
 | 여러 쪽·캐시 | 1,000건 넘으면 다음 쪽, 두 번째 요청은 API를 안 부름 | `fetchAllPages`, `getMonthText` |
-| 서비스·https 대체 | 상세 자료 거절 → 기본 자료, https 실패 → http | `fetchMonth`, `fetchText` |
+| 서비스·https 대체 | 상세 자료 거절 → 기본 자료, https 연결 실패 → 그 요청만 http(다음 요청은 다시 https) | `fetchMonth`, `fetchPage` |
+| 시간 초과 | http로 넘기지 않음(키 평문 전송 방지), 504 `timeout`, 캐시 안 함 | `fetchPage` `isTimeout` |
+| 0건·잘린 달 | 0건은 6시간 캐시, 1만 건 넘으면 `truncated`(빠진 건수) + 6시간 | `fetchAllPages`, `getMonthText` |
 | 키 오류 | 사용자에게 그대로, 캐시에 안 넣음 | `MolitError` 처리 |
 | `calc.test.js` 금액·중앙값·평형 | `23억 5,000`, 평당가, 84.97 → 84 | `formatPrice`, `areaType` |
 | 계약월 목록 | 한국 시간, 해 넘김 | `ymList` |
 | 필터 | 해제 제외 기본, 면적 구간 경계, 단지명만 검색(띄어쓰기 무시), 평형 하나 | `filterDeals` |
 | 단지 묶기·월별·기간 최고 | 해제 제외, 같은 단지·평형 최고가 갱신만 표시 | `groupComplexes`, `monthlySeries`, `markHighs` |
-| 관심 그룹 | 새 그룹·담기·중복·최대 8개·빼기·원본 불변·`matchItem` | `addGroupItem`, `removeGroupItem` |
+| 관심 그룹 | 새 그룹·담기·중복·최대 8개·빼기·원본 불변·`matchItem`(예전 aptSeq 항목도) | `addGroupItem`, `removeGroupItem`, `matchItem` |
 
 **새 기능을 넣을 때**: 계산은 `calc.js`에 넣고 `calc.test.js`에, API 동작은 `worker.test.js`에(가짜 `fetchImpl`·`fakeKv`) 테스트를 더한다.
 
@@ -96,7 +101,7 @@ localStorage: 관심 지역·그룹·테마·마지막 지역
 | 지역 조회 | 진행 표시(n/12개월), 두 번째 조회는 "캐시 12/12", 실패 달은 "다시 시도" |
 | 최근 거래 | 필터 없으면 그래프 숨김+안내 / 평형 하나만 → 단지별 색 그래프 / 단지명+평형 → 한 단지 그래프 + "☆ 그룹에 담기" / 단지명 바꿔도 평형 유지 / 해제 포함 / 더 보기 |
 | 단지별 | 정렬 4가지, 단지 열기 → 평형 버튼·통계·그래프·표, ★(그룹에 있는 단지) |
-| 관심 그룹 | 담기 창(평형·새 그룹 이름), 중복 "이미 담겨 있습니다", 그룹 탭 색별 그래프·표 색 점, 항목 ×, 이름 바꾸기·삭제, 기간 바꾸면 다시 받기, 다른 구 단지 섞기 |
+| 관심 그룹 | 담기 창(평형·새 그룹 이름), 중복 "이미 담겨 있습니다", 그룹 탭 색별 그래프·표 색 점, 항목 ×, 이름 바꾸기·삭제, 기간 바꾸면 다시 받기(같은 달 중복 요청 없음), 다른 구 단지 섞기, 10분 넘게 다른 탭에 있다 돌아와도 비지 않음 |
 | 그래프 | 켜기/끄기가 모든 화면에 같이 적용·새로고침 후 유지, 25억 기준선(거래가 18~32억 근처일 때만) |
 | 테마 | 자동 → 라이트 → 다크 순환, 새로고침 후 유지(깜빡임 없음), 바꾸면 그래프 색도 바뀜 |
 | 지역 추이 | 막대+선, 최근 2개월 "신고 중" |

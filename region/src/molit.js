@@ -9,9 +9,10 @@ export const SERVICES = [
 ];
 export const PAGE_ROWS = 1000;
 export const MAX_PAGES = 10;
-export const CACHE_VERSION = 'v1';
+export const CACHE_VERSION = 'v2'; // v2: 단지키 k를 두 서비스 공통(시군구|동|지번|이름)으로, aptSeq는 s로
 const RECENT_TTL_S = 12 * 3600; // 최근 3개월: 신고 기한(30일)·해제 반영 때문에 12시간
 const OLD_TTL_S = 30 * 86400;   // 그 이전 달: 30일
+const EMPTY_TTL_S = 6 * 3600;   // 거래 0건·잘린 달: 장애로 빈 응답이 올 수 있어 짧게
 const FETCH_TIMEOUT_MS = 12000;
 
 export class MolitError extends Error {
@@ -89,8 +90,10 @@ export function normalizeItem(it) {
     p: num(it.dealAmount),
     by: num(it.buildYear),
   };
-  // 단지 구분: 상세 자료의 단지 일련번호(aptSeq), 없으면 시군구+동+지번+이름
-  row.k = str(it.aptSeq) || `${sgg}|${umd}|${jibun}|${apt}`;
+  // 단지 구분: 두 서비스 모두 있는 시군구+동+지번+이름(서비스가 바뀌어도 같은 단지는 같은 키).
+  // 상세 자료의 단지 일련번호(aptSeq)는 s로 따로(v1 캐시 때 aptSeq로 저장한 관심 그룹 항목과 맞추는 용도)
+  row.k = `${sgg}|${umd}|${jibun}|${apt}`;
+  const seq = str(it.aptSeq); if (seq) { row.s = seq; }
   const dong = str(it.aptDong); if (dong) { row.dn = dong; }
   if (str(it.cdealType)) { row.x = str(it.cdealDay) || '해제'; } // 해제(취소)된 거래
   const g = str(it.dealingGbn); if (g === '직거래') { row.g = 1; }
@@ -114,9 +117,9 @@ export function validYm(ym, nowMs = Date.now()) {
   return y * 12 + m <= k.getUTCFullYear() * 12 + k.getUTCMonth() + 1;
 }
 
-// 서비스 선택·https 실패 기억(같은 isolate 안에서만)
-const memo = { service: null, scheme: null };
-export function resetMemo() { memo.service = null; memo.scheme = null; }
+// 서비스 선택 기억(같은 isolate 안에서만)
+const memo = { service: null };
+export function resetMemo() { memo.service = null; }
 
 async function fetchText(url, fetchImpl) {
   const res = await fetchImpl(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS), headers: { accept: 'application/xml' } });
@@ -127,24 +130,24 @@ async function fetchText(url, fetchImpl) {
   return text;
 }
 
-// https가 막히면 http로(공공데이터포털은 둘 다 받는다). 한 번 실패하면 이 isolate에서는 http부터.
+// 서비스키가 주소에 들어가므로 https가 기본. https **연결 자체가 실패**했을 때만 그 요청 한 번을 http로(기억하지 않음).
+// 시간 초과(느린 응답)는 http로 넘기지 않는다 - 느릴 때마다 키가 평문으로 나가고 시간도 두 배가 된다.
+function isTimeout(e) { return e && (e.name === 'TimeoutError' || e.name === 'AbortError'); }
 async function fetchPage(service, lawd, ym, page, env, fetchImpl) {
   const qs = `serviceKey=${encodeServiceKey(env.MOLIT_SERVICE_KEY)}&LAWD_CD=${lawd}&DEAL_YMD=${ym}&pageNo=${page}&numOfRows=${PAGE_ROWS}`;
   // MOLIT_ORIGIN: 로컬 개발에서 가짜 API로 돌릴 때만(.dev.vars). 운영은 비워 둔다
-  const bases = env.MOLIT_ORIGIN ? [env.MOLIT_ORIGIN.replace(/\/+$/, '')]
-    : (memo.scheme === 'http' ? ['http'] : ['https', 'http']).map((s) => `${s}://apis.data.go.kr`);
+  const bases = env.MOLIT_ORIGIN ? [env.MOLIT_ORIGIN.replace(/\/+$/, '')] : ['https://apis.data.go.kr', 'http://apis.data.go.kr'];
   let lastErr;
   for (const base of bases) {
-    const s = base.split(':')[0];
     try {
-      const text = await fetchText(`${base}${service.path}?${qs}`, fetchImpl);
-      if (s === 'http') { memo.scheme = 'http'; }
-      return parseResponse(text);
+      return parseResponse(await fetchText(`${base}${service.path}?${qs}`, fetchImpl));
     } catch (e) {
       if (e instanceof MolitError) { throw e; }
       lastErr = e;
+      if (isTimeout(e)) { break; }
     }
   }
+  if (isTimeout(lastErr)) { throw new MolitError('공공데이터포털 응답이 늦습니다(시간 초과). 잠시 뒤 다시 시도하세요', 'timeout', 504); }
   throw new MolitError(`공공데이터포털 연결 실패: ${lastErr && lastErr.message}`, 'network');
 }
 
@@ -155,7 +158,8 @@ async function fetchAllPages(service, lawd, ym, env, fetchImpl) {
   for (let p = 2; p <= pages; p++) {
     items = items.concat((await fetchPage(service, lawd, ym, p, env, fetchImpl)).items);
   }
-  return { totalCount: first.totalCount, items };
+  // MAX_PAGES x PAGE_ROWS(1만 건)를 넘는 달은 잘린다 - 몇 건 빠졌는지 알린다
+  return { totalCount: first.totalCount, items, truncated: Math.max(0, first.totalCount - pages * PAGE_ROWS) };
 }
 
 // 정규화하고 못 쓰는 행은 버린다. 거래가 왔는데 하나도 못 쓰면 응답 항목 이름이 예상과 다른 것 -
@@ -177,7 +181,7 @@ export async function fetchMonth(lawd, ym, env, fetchImpl = fetch) {
     try {
       const r = await fetchAllPages(s, lawd, ym, env, fetchImpl);
       memo.service = s;
-      return { service: s.id, totalCount: r.totalCount, ...toRows(r.items) };
+      return { service: s.id, totalCount: r.totalCount, truncated: r.truncated, ...toRows(r.items) };
     } catch (e) {
       lastErr = e;
       if (!(e instanceof MolitError) || (e.code !== 'access_denied' && e.code !== 'bad_key')) { throw e; }
@@ -196,9 +200,10 @@ export async function getMonthText(lawd, ym, env, ctx, fetchImpl = fetch, nowMs 
     if (hit) { return { text: hit, cached: true }; }
   }
   const r = await fetchMonth(lawd, ym, env, fetchImpl);
-  const text = JSON.stringify({ lawd, ym, fetchedAt: new Date(nowMs).toISOString(), service: r.service, totalCount: r.totalCount, dropped: r.dropped, rows: r.rows });
+  const text = JSON.stringify({ lawd, ym, fetchedAt: new Date(nowMs).toISOString(), service: r.service, totalCount: r.totalCount, dropped: r.dropped, truncated: r.truncated, rows: r.rows });
   if (env.APT_CACHE) {
-    const put = env.APT_CACHE.put(key, text, { expirationTtl: isRecentMonth(ym, nowMs) ? RECENT_TTL_S : OLD_TTL_S });
+    const ttl = !r.rows.length || r.truncated ? EMPTY_TTL_S : isRecentMonth(ym, nowMs) ? RECENT_TTL_S : OLD_TTL_S;
+    const put = env.APT_CACHE.put(key, text, { expirationTtl: ttl });
     if (ctx && ctx.waitUntil) { ctx.waitUntil(put); } else { await put; }
   }
   return { text, cached: false };

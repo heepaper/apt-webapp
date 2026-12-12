@@ -31,11 +31,13 @@ test('응답 해석: 정상·여러 건·특수문자, 게이트웨이 오류 �
 test('거래 정규화: 금액(콤마)·면적·날짜·해제·직거래·단지키', () => {
   const r = normalizeItem(item({ dealMonth: '1', dealDay: '9', cdealType: 'O', cdealDay: '26.01.20', dealingGbn: '직거래', aptDong: '101' }));
   assert.deepEqual(
-    { d: r.d, p: r.p, ar: r.ar, f: r.f, by: r.by, k: r.k, x: r.x, g: r.g, dn: r.dn },
-    { d: '2026-01-09', p: 235000, ar: 84.97, f: 12, by: 2018, k: '11680-1234', x: '26.01.20', g: 1, dn: '101' },
+    { d: r.d, p: r.p, ar: r.ar, f: r.f, by: r.by, k: r.k, s: r.s, x: r.x, g: r.g, dn: r.dn },
+    { d: '2026-01-09', p: 235000, ar: 84.97, f: 12, by: 2018, k: '11680|개포동|12|테스트아파트', s: '11680-1234', x: '26.01.20', g: 1, dn: '101' },
   );
+  // 단지키는 서비스와 관계없이 같다(기본 자료엔 aptSeq가 없음)
   const n = normalizeItem(item({ aptSeq: undefined }));
-  assert.equal(n.k, '11680|개포동|12|테스트아파트');
+  assert.equal(n.k, r.k);
+  assert.equal(n.s, undefined);
   assert.equal(n.x, undefined); // 공백(' ')은 해제 아님
   assert.equal(n.g, undefined);
   assert.equal(normalizeItem(item({ aptDong: '-' })).dn, undefined); // '-'도 빈 칸
@@ -126,7 +128,7 @@ test('/api/trades: 여러 쪽 받기, 캐시 저장 후 다시 요청하면 API�
   assert.equal(calls.length, 3);
 });
 
-test('/api/trades: 상세 자료가 활용신청 안 됐으면 기본 자료로, https가 막히면 http로', async () => {
+test('/api/trades: 상세 자료가 활용신청 안 됐으면 기본 자료로, https 연결 실패면 그 요청만 http로(기억 안 함)', async () => {
   resetMemo();
   const env = baseEnv();
   const calls = [];
@@ -141,12 +143,55 @@ test('/api/trades: 상세 자료가 활용신청 안 됐으면 기본 자료로,
   assert.equal(r.service, 'basic');
   assert.equal(r.rows[0].k, '11680|개포동|12|테스트아파트');
   assert.deepEqual(calls.map((u) => u.split('/1613000/')[0] + ' ' + (u.includes('TradeDev') ? 'dev' : 'basic')),
-    ['https://apis.data.go.kr dev', 'http://apis.data.go.kr dev', 'http://apis.data.go.kr basic']);
-  // 같은 isolate의 다음 달 요청은 http·기본 자료부터 바로
+    ['https://apis.data.go.kr dev', 'http://apis.data.go.kr dev', 'https://apis.data.go.kr basic', 'http://apis.data.go.kr basic']);
+  // 같은 isolate의 다음 달 요청: 서비스는 기본 자료를 기억하지만, 주소는 다시 https부터
   calls.length = 0;
   await get('/api/trades?lawd=11680&ym=202610', env, fetchImpl);
-  assert.equal(calls.length, 1);
-  assert.match(calls[0], /^http:\/\/.*RTMSDataSvcAptTrade\/getRTMSDataSvcAptTrade\?/);
+  assert.equal(calls.length, 2);
+  assert.match(calls[0], /^https:\/\/.*RTMSDataSvcAptTrade\/getRTMSDataSvcAptTrade\?/);
+  assert.match(calls[1], /^http:\/\/.*RTMSDataSvcAptTrade\/getRTMSDataSvcAptTrade\?/);
+});
+
+test('/api/trades: https 시간 초과면 http로 넘기지 않고(키 평문 전송 방지) 504, 캐시 안 함', async () => {
+  resetMemo();
+  const env = baseEnv();
+  const calls = [];
+  const fetchImpl = async (url) => {
+    calls.push(url);
+    const e = new Error('The operation was aborted due to timeout'); e.name = 'TimeoutError'; throw e;
+  };
+  const res = await get('/api/trades?lawd=11680&ym=202611', env, fetchImpl);
+  assert.equal(res.status, 504);
+  assert.equal((await res.json()).code, 'timeout');
+  assert.ok(calls.length > 0 && calls.every((u) => u.startsWith('https:')));
+  assert.equal(env.APT_CACHE.store.size, 0);
+});
+
+test('/api/trades: 거래 0건은 짧게(6시간) 캐시, 1만 건 넘는 달은 잘린 건수를 알리고 짧게 캐시', async () => {
+  resetMemo();
+  const env = baseEnv();
+  const r0 = await (await get('/api/trades?lawd=11680&ym=202405', env, async () => new Response(tradeXml([], { totalCount: 0 })))).json();
+  assert.equal(r0.rows.length, 0);
+  assert.equal(env.APT_CACHE.opts.get(cacheKey('11680', '202405')).expirationTtl, 6 * 3600);
+  const page = Array.from({ length: 1000 }, () => item());
+  const big = async () => new Response(tradeXml(page, { totalCount: 10500 }));
+  const r1 = await (await get('/api/trades?lawd=11680&ym=202404', env, big)).json();
+  assert.equal(r1.rows.length, 10000);
+  assert.equal(r1.truncated, 500);
+  assert.equal(env.APT_CACHE.opts.get(cacheKey('11680', '202404')).expirationTtl, 6 * 3600);
+});
+
+test('로그인: 몸통이 null·숫자여도 500이 아니라 401, 처리 못 한 오류도 JSON', async () => {
+  const env = baseEnv();
+  for (const body of ['null', '42', '"x"']) {
+    const res = await worker.fetch(new Request('https://apt.x.workers.dev/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body }), env, {});
+    assert.equal(res.status, 401, body);
+    assert.equal((await res.json()).code, 'wrong_password');
+  }
+  const broken = { ...env, ASSETS: { fetch: async () => { throw new Error('boom'); } } };
+  const res = await worker.fetch(new Request('https://apt.x.workers.dev/'), broken, {});
+  assert.equal(res.status, 500);
+  assert.equal((await res.json()).code, 'internal');
 });
 
 test('/api/trades: 키 오류는 사용자에게 그대로, 캐시는 쓰지 않음', async () => {

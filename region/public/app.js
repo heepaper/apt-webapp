@@ -16,10 +16,11 @@
     tab: 'deals', dealLimit: PAGE, cxLimit: PAGE, dealArea: '',
     complex: null, complexArea: null,
     loadSeq: 0,
-    groupId: null, groupSeq: 0, groupLoaded: null, groupErrors: [],
+    groupId: null, groupSeq: 0, groupLoaded: null, groupLoading: null, groupErrors: [],
   };
   var charts = {};
-  var monthMem = {}; // 'lawd:ym' -> { rows, at }
+  var monthMem = {}; // 'lawd:ym' -> { rows, at, truncated }
+  var inflight = {}; // 'lawd:ym' -> 받는 중인 Promise(같은 달을 동시에 두 번 요청하지 않게)
 
   function $(id) { return document.getElementById(id); }
   function esc(s) {
@@ -142,17 +143,19 @@
   function memGet(lawd, ym) { var m = monthMem[lawd + ':' + ym]; return m && Date.now() - m.at < MEM_TTL ? m.rows : null; }
   // 한 시군구의 여러 달을 4개씩 병렬로. onMonth(ym, rows|null, err)는 달마다, 결과는 { errors, cached }
   function fetchMonths(lawd, yms, onMonth) {
-    var queue = yms.slice(); var errors = []; var cached = 0;
+    var queue = yms.slice(); var errors = []; var cached = 0; var truncated = [];
     function worker() {
       var ym = queue.shift();
       if (!ym) { return Promise.resolve(); }
+      var key = lawd + ':' + ym;
       var hit = memGet(lawd, ym);
-      var p = hit ? Promise.resolve({ rows: hit, cached: true }) : apiGet('/api/trades?lawd=' + lawd + '&ym=' + ym).then(function (b) {
-        monthMem[lawd + ':' + ym] = { rows: b.rows, at: Date.now() };
+      var p = hit ? Promise.resolve({ rows: hit, cached: true, truncated: monthMem[key].truncated }) : inflight[key] || (inflight[key] = apiGet('/api/trades?lawd=' + lawd + '&ym=' + ym).then(function (b) {
+        monthMem[key] = { rows: b.rows, at: Date.now(), truncated: b.truncated || 0 };
         return b;
-      });
+      }).finally(function () { delete inflight[key]; }));
       return p.then(function (b) {
         if (b.cached) { cached++; }
+        if (b.truncated) { truncated.push({ ym: ym, n: b.truncated }); }
         onMonth(ym, b.rows, null);
       }).catch(function (e) {
         errors.push({ ym: ym, code: e.code, msg: e.message });
@@ -161,7 +164,7 @@
     }
     var workers = [];
     for (var i = 0; i < 4; i++) { workers.push(worker()); }
-    return Promise.all(workers).then(function () { return { errors: errors, cached: cached }; });
+    return Promise.all(workers).then(function () { return { errors: errors, cached: cached, truncated: truncated }; });
   }
 
   function loadRegion(lawd, name, months) {
@@ -190,6 +193,9 @@
       var sec = ((Date.now() - t0) / 1000).toFixed(1);
       var msg = '<b>' + esc(name) + '</b> 최근 ' + months + '개월 거래 ' + state.rows.filter(function (r) { return !r.x; }).length.toLocaleString('ko-KR') + '건' +
         ' · 응답 ' + sec + '초(캐시 ' + cachedCount + '/' + yms.length + ')';
+      if (res.truncated.length) {
+        msg += '<br>⚠ 거래가 1만 건을 넘는 달은 일부만 받았습니다: ' + res.truncated.map(function (t) { return t.ym.slice(0, 4) + '.' + t.ym.slice(4) + '(' + t.n.toLocaleString('ko-KR') + '건 빠짐)'; }).join(', ');
+      }
       if (errors.length) {
         msg += '<br>⚠ ' + errors.length + '개월 실패: ' + esc(errors[0].msg) + (errors.length > 1 ? ' 외' : '') +
           ' <span class="link" id="retryBtn">다시 시도</span>';
@@ -487,8 +493,11 @@
     var lawds = []; g.items.forEach(function (it) { if (lawds.indexOf(it.lawd) < 0) { lawds.push(it.lawd); } });
     var missing = lawds.some(function (l) { return yms.some(function (ym) { return !memGet(l, ym); }); });
     var loadKey = g.id + '|' + months + '|' + lawds.join(',');
-    if (missing && state.groupLoaded !== loadKey) {
-      state.groupLoaded = loadKey; state.groupErrors = [];
+    var last = state.groupLoaded;
+    if (state.groupLoading === loadKey) { body.innerHTML = '<div class="note">' + esc(g.name) + ' 불러오는 중...</div>'; return; } // 끝나면 다시 그림
+    var failedRecently = last && last.key === loadKey && last.failed && Date.now() - last.at < MEM_TTL;
+    if (missing && !failedRecently) {
+      state.groupLoading = loadKey; state.groupErrors = [];
       var seq = ++state.groupSeq;
       var total = lawds.length * yms.length; var done = 0;
       body.innerHTML = '<div class="note">' + esc(g.name) + ' 불러오는 중... 0/' + total + '</div>';
@@ -500,7 +509,9 @@
           }).then(function (res) { res.errors.forEach(function (e) { e.lawd = l; state.groupErrors.push(e); }); });
         });
       }, Promise.resolve()).then(function () {
+        if (state.groupLoading === loadKey) { state.groupLoading = null; }
         if (seq !== state.groupSeq) { return; }
+        state.groupLoaded = { key: loadKey, at: Date.now(), failed: state.groupErrors.length > 0 };
         if (state.groupErrors.some(function (e) { return e.code === 'login_required'; })) { showLogin('로그인이 풀렸습니다. 다시 로그인하세요.'); return; }
         if (state.tab === 'groups') { renderGroups(); }
       });
@@ -522,8 +533,6 @@
       '<div class="note">최근 ' + months + '개월(위의 기간 선택을 따름). 항목은 최근 거래 검색이나 단지 화면의 "☆ 그룹에 담기"로 추가합니다.</div>';
     if (state.groupErrors.length) {
       html += '<div class="note err">⚠ ' + state.groupErrors.length + '개월을 못 받았습니다: ' + esc(state.groupErrors[0].msg) + ' <span class="link" data-gact="reload">다시 불러오기</span></div>';
-    } else if (missing) {
-      html += '<div class="note">일부 달 자료가 오래됐습니다. <span class="link" data-gact="reload">다시 불러오기</span></div>';
     }
     html += '<ul class="grp-items">' + perItem.map(function (p, i) {
       var last = C.sortDeals(p.valid)[0];
@@ -553,7 +562,7 @@
       saveGroups(list.filter(function (x) { return x.id !== g.id; }));
       state.groupId = null;
     } else if (act === 'reload') {
-      state.groupLoaded = null;
+      state.groupLoaded = null; state.groupLoading = null; state.groupSeq++;
     }
     renderGroups();
   }

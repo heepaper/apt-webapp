@@ -31,6 +31,7 @@ async function handleLogin(request, env) {
     return json({ ok: false, error: 'JSON으로 보내세요' }, 415);
   }
   if (!env.LOGIN_PASSWORD) { return json({ ok: false, code: 'access_not_configured', error: '비밀번호가 설정되지 않았습니다' }, 503); }
+  // 맞는 시도도 센다: 틀린 것만 세면 한도에 걸린 뒤에도 비밀번호를 계속 맞혀 볼 수 있다(맞으면 200이 나오므로)
   if (env.LOGIN_LIMITER) {
     const ip = request.headers.get('cf-connecting-ip') || 'unknown';
     const { success } = await env.LOGIN_LIMITER.limit({ key: `login:${ip}` });
@@ -38,7 +39,8 @@ async function handleLogin(request, env) {
   }
   let body = {};
   try { body = await request.json(); } catch (e) { /* 빈 몸통 */ }
-  if (!(await checkPassword(body.password, env.LOGIN_PASSWORD))) {
+  const given = body && typeof body === 'object' ? body.password : undefined; // null·숫자 같은 몸통도 '틀림'으로
+  if (!(await checkPassword(given, env.LOGIN_PASSWORD))) {
     return json({ ok: false, code: 'wrong_password', error: '비밀번호가 틀립니다' }, 401);
   }
   return withCookie(json({ ok: true }), await makeSessionCookie(env.LOGIN_PASSWORD));
@@ -67,7 +69,17 @@ async function handleTrades(request, env, ctx, fetchImpl) {
 }
 
 export default {
+  // 처리 못 한 오류도 화면이 읽을 수 있는 JSON으로(Cloudflare 오류 페이지 대신)
   async fetch(request, env, ctx, fetchImpl = fetch) {
+    try {
+      return await route(request, env, ctx, fetchImpl);
+    } catch (e) {
+      return json({ ok: false, code: 'internal', error: String(e && e.message || e) }, 500);
+    }
+  },
+};
+
+async function route(request, env, ctx, fetchImpl) {
     const url = new URL(request.url);
     if (url.pathname === '/api/login') { return handleLogin(request, env); }
     if (url.pathname === '/api/logout') {
@@ -83,5 +95,4 @@ export default {
     }
     if (url.pathname.startsWith('/api/')) { return json({ ok: false, error: 'not found' }, 404); }
     return env.ASSETS.fetch(request);
-  },
-};
+}

@@ -15,7 +15,7 @@ run_worker_first = ["/api/*"]
 [[kv_namespaces]]
 binding = "APT_CACHE"
 
-# 틀린 비밀번호는 IP당 1분 5번(namespace_id는 계정 안에서 stock-summary의 1001과 겹치지 않게)
+# 로그인 시도(맞는 것 포함)는 IP당 1분 5번(namespace_id는 계정 안에서 stock-summary의 1001과 겹치지 않게)
 [[ratelimits]]
 name = "LOGIN_LIMITER"
 namespace_id = "1002"

@@ -22,10 +22,10 @@
 ## 데이터
 - 서비스: **국토교통부_아파트 매매 실거래가 상세 자료**(`RTMSDataSvcAptTradeDev`, 단지 일련번호·동·등기일 포함)를 먼저 부르고, 활용신청이 안 돼 거절되면 **기본 자료**(`RTMSDataSvcAptTrade`)로. 둘 중 하나만 신청해도 된다(상세 권장)
 - 요청 하나 = 시군구 x 계약월 하나. 화면이 기간만큼 나눠서 4개씩 동시에 요청(무료 플랜 CPU 10ms - 한 달 1,000건 해석이 약 5ms)
-- KV 캐시: 최근 3개월은 12시간, 그 이전 달은 30일. 처음 보는 지역·달에만 KV를 쓴다(무료 쓰기 하루 1,000번은 같은 계정의 stock-* Worker와 공유)
+- KV 캐시: 최근 3개월은 12시간, 그 이전 달은 30일. 거래 0건이거나 1만 건을 넘어 잘린 달은 6시간(장애로 빈 응답이 올 수 있어서). 잘린 달은 화면 상태 줄에 "n건 빠짐"으로 알림. 처음 보는 지역·달에만 KV를 쓴다(무료 쓰기 하루 1,000번은 같은 계정의 stock-* Worker와 공유)
 - 공공데이터포털 호출 한도(개발계정 하루 1만 번)는 캐시 덕에 거의 닿지 않는다. 5년 조회 = 60번
-- https가 막히면 http로 다시(공공데이터포털은 둘 다 받음)
-- 단지 구분: 상세 자료면 `aptSeq`, 기본 자료면 시군구+법정동+지번+단지명
+- 서비스키가 주소에 들어가므로 https가 기본. https **연결 자체가 실패**했을 때만 그 요청 한 번을 http로(기억하지 않음). 시간 초과는 http로 넘기지 않고 "응답이 늦습니다"(504)
+- 단지 구분: 두 서비스 공통으로 시군구+법정동+지번+단지명(어느 서비스로 받은 달이든 같은 단지는 같은 키). 상세 자료의 `aptSeq`는 따로 `s`로 둔다
 - 계약일·금액·면적 중 하나라도 없는 행은 버리고 응답의 `dropped`에 센다. 거래가 왔는데 **하나도 못 쓰면** 받은 항목 이름을 담은 오류(`bad_response`) - 항목 이름이 바뀐 것이므로 `src/molit.js` `normalizeItem`을 고칠 것
 - 동(`aptDong`)은 소유권 이전 등기가 끝난 거래에만 붙는다(공공데이터포털 안내) - 최근 거래는 비어 있는 게 정상
 
@@ -43,7 +43,7 @@
 4. 주소: `https://apt-realprice.heepaper-bd3.workers.dev`
 5. **실제 API로 해석 확인**(첫 배포 뒤 한 번): `APT_PASSWORD=<비밀번호> node tools/check_reference.mjs https://apt-realprice.heepaper-bd3.workers.dev`
    — 송파구 2026-01~11월을 받아 레이크팰리스 전용 84㎡ 거래를 `tools/reference_lakepalace_84.json`(16건, `lakepalace/docs/research.md`의 리치고 기록)과 맞춰 본다. "일치 16건"이면 항목 이름·금액·층·날짜 해석이 맞다. 받은 쪽에만 있는 건은 늦은 신고일 수 있음
-- 로그인: 맞으면 이 기기에 90일 쿠키(HttpOnly·Secure·SameSite=Strict), 비밀번호를 바꾸면 기존 로그인이 모두 풀림. 틀린 시도는 IP당 1분 5번
+- 로그인: 맞으면 이 기기에 90일 쿠키(HttpOnly·Secure·SameSite=Strict), 비밀번호를 바꾸면 기존 로그인이 모두 풀림. 로그인 시도는 IP당 1분 5번(맞는 시도도 셈 - 틀린 것만 세면 한도에 걸린 뒤에도 계속 맞혀 볼 수 있어서)
 
 ## 오류 메시지
 | 화면 메시지 | 뜻 |
@@ -57,7 +57,7 @@
 ```
 cd region
 npm install
-npm test     # Worker(로그인·입력 검사·응답 해석·여러 쪽·캐시·서비스/https 대체·키 오류) + 화면 계산
+npm test     # Worker(로그인·입력 검사·응답 해석·여러 쪽·캐시·서비스/https 대체·시간 초과·0건/잘린 달·키 오류) + 화면 계산
 printf 'LOGIN_PASSWORD=local-pass\nMOLIT_SERVICE_KEY=<인증키>\n' > .dev.vars
 npx wrangler dev     # http://localhost:8787
 ```

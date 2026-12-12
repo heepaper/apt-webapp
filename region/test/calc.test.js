@@ -89,4 +89,7 @@ test('관심 그룹: 새 그룹·담기·중복·최대 개수·빼기', () => {
   assert.ok(C.matchItem(row({ k: 'A', ar: 84.97 }), it('A', 84)));
   assert.ok(!C.matchItem(row({ k: 'A', ar: 59.9 }), it('A', 84)));
   assert.ok(C.matchItem(row({ k: 'A', ar: 59.9 }), it('A', null)));
+  // 예전 캐시(v1) 때 단지 일련번호로 저장한 항목도 행의 s로 맞는다
+  assert.ok(C.matchItem(row({ k: '11710|잠실동|1|레이크팰리스', s: '11710-99', ar: 84.8 }), it('11710-99', 84)));
+  assert.ok(!C.matchItem(row({ k: '11710|잠실동|1|레이크팰리스', ar: 84.8 }), it('11710-99', 84)));
 });
