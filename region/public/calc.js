@@ -48,17 +48,44 @@
     });
   }
 
-  // 필터: { q, areaMin, areaMax, includeCancelled, complexKey }
+  // 필터: { q, nameOnly(단지명만 검색), areaMin, areaMax, areaType(평형 하나), includeCancelled, complexKey }
   function filterDeals(rows, opt) {
     opt = opt || {};
-    var q = (opt.q || '').trim().toLowerCase();
+    var q = (opt.q || '').trim().toLowerCase().replace(/\s+/g, '');
     return rows.filter(function (r) {
       if (!opt.includeCancelled && r.x) { return false; }
       if (opt.complexKey && r.k !== opt.complexKey) { return false; }
       if (opt.areaMin != null && !(r.ar > opt.areaMin)) { return false; }
       if (opt.areaMax != null && !(r.ar <= opt.areaMax)) { return false; }
-      if (q && (r.a + ' ' + r.u).toLowerCase().indexOf(q) < 0) { return false; }
+      if (opt.areaType != null && areaType(r.ar) !== opt.areaType) { return false; }
+      if (q && ((opt.nameOnly ? r.a : r.a + ' ' + r.u) || '').toLowerCase().replace(/\s+/g, '').indexOf(q) < 0) { return false; }
       return true;
+    });
+  }
+
+  // ---------- 관심 그룹: [{ id, name, items: [{ lawd, k, a, t }] }] (t: 평형=전용㎡ 버림, null이면 모든 평형) ----------
+  var GROUP_MAX = 8; // 그래프 색 수
+  function sameItem(x, y) { return x.lawd === y.lawd && x.k === y.k && (x.t == null ? null : x.t) === (y.t == null ? null : y.t); }
+  function matchItem(r, it) { return r.k === it.k && (it.t == null || areaType(r.ar) === it.t); }
+  // 그룹에 담기. gid가 없으면 name으로 새 그룹. 결과 { groups, id, error? } - 원본은 바꾸지 않음
+  function addGroupItem(groups, gid, name, item, newId) {
+    var list = JSON.parse(JSON.stringify(groups || []));
+    var g = gid ? list.find(function (x) { return x.id === gid; }) : null;
+    if (gid && !g) { return { groups: groups, error: '그룹이 없습니다.' }; }
+    if (!g) {
+      name = String(name || '').trim();
+      if (!name) { return { groups: groups, error: '그룹 이름을 넣으세요.' }; }
+      g = { id: newId || String(Date.now()), name: name, items: [] };
+      list.push(g);
+    }
+    if (g.items.some(function (x) { return sameItem(x, item); })) { return { groups: groups, id: g.id, error: '이미 담겨 있습니다.' }; }
+    if (g.items.length >= GROUP_MAX) { return { groups: groups, id: g.id, error: '한 그룹에 ' + GROUP_MAX + '개까지 담을 수 있습니다.' }; }
+    g.items.push({ lawd: item.lawd, k: item.k, a: item.a, t: item.t == null ? null : item.t });
+    return { groups: list, id: g.id };
+  }
+  function removeGroupItem(groups, gid, idx) {
+    return (groups || []).map(function (g) {
+      return g.id !== gid ? g : { id: g.id, name: g.name, items: g.items.filter(function (_, i) { return i !== idx; }) };
     });
   }
 
@@ -120,6 +147,7 @@
 
   var api = { PYEONG: PYEONG, median: median, formatPrice: formatPrice, toEok: toEok, pyeong: pyeong, pricePerPyeong: pricePerPyeong,
     areaType: areaType, ymList: ymList, sortDeals: sortDeals, filterDeals: filterDeals, groupComplexes: groupComplexes,
-    monthlySeries: monthlySeries, markHighs: markHighs };
+    monthlySeries: monthlySeries, markHighs: markHighs,
+    GROUP_MAX: GROUP_MAX, sameItem: sameItem, matchItem: matchItem, addGroupItem: addGroupItem, removeGroupItem: removeGroupItem };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; } else { root.AptCalc = api; }
 })(typeof window !== 'undefined' ? window : globalThis);

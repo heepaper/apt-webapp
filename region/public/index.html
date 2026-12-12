@@ -5,6 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>아파트 실거래가</title>
+<script>
+// 테마: 칠하기 전에 적용(깜빡임 방지). 값: auto | light | dark
+try { var t = localStorage.getItem('aptTheme'); if (t === '"light"' || t === '"dark"') { document.documentElement.setAttribute('data-theme', JSON.parse(t)); } } catch (e) {}
+</script>
 <link rel="stylesheet" href="app.css">
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js" integrity="sha384-jb8JQMbMoBUzgWatfe6COACi2ljcDdZQ2OxczGA3bGNeWe+6DChMTBJemed7ZnvJ" crossorigin="anonymous" defer></script>
 <script src="regions.js" defer></script>
@@ -15,7 +19,10 @@
 <div class="container">
   <div class="page-head">
     <h1>아파트 실거래가</h1>
-    <button id="logoutBtn" type="button" class="secondary small" style="display:none">로그아웃</button>
+    <span class="head-btns">
+      <button id="themeBtn" type="button" class="secondary small" title="화면 테마(자동 → 라이트 → 다크)">🌓 자동</button>
+      <button id="logoutBtn" type="button" class="secondary small" style="display:none">로그아웃</button>
+    </span>
   </div>
 
   <div id="loginBox" class="card" style="display:none">
@@ -61,28 +68,24 @@
       <div class="tab-btn active" data-tab="deals">최근 거래</div>
       <div class="tab-btn" data-tab="complexes">단지별</div>
       <div class="tab-btn" data-tab="region">지역 추이</div>
+      <div class="tab-btn" data-tab="groups">관심 그룹</div>
     </div>
 
     <div class="tab-panel active" id="tab-deals">
       <div class="card">
+        <div class="filter-grid">
+          <label for="dealSearch">단지명</label>
+          <input id="dealSearch" type="search" placeholder="단지명 검색 (예: 레이크팰리스)">
+          <label for="dealArea">평형</label>
+          <select id="dealArea"></select>
+        </div>
         <div class="pick-row">
-          <input id="dealSearch" type="search" placeholder="단지·동 검색">
-          <select id="dealArea" aria-label="면적">
-            <option value="">전체 면적</option>
-            <option value="0-60">60㎡ 이하</option>
-            <option value="60-85">60~85㎡</option>
-            <option value="85-135">85~135㎡</option>
-            <option value="135-9999">135㎡ 초과</option>
-          </select>
           <label class="check"><input type="checkbox" id="dealCancelled"> 해제 거래 포함</label>
+          <button type="button" class="secondary small" id="dealAddGroup" style="display:none">☆ 그룹에 담기</button>
+          <label class="check chart-toggle"><input type="checkbox" data-chart-toggle> 그래프</label>
         </div>
-        <div id="dealSearchExtra" style="display:none">
-          <div class="pick-row">
-            <div id="dealAreaBtns" class="area-btns"></div>
-            <label class="check chart-toggle"><input type="checkbox" data-chart-toggle> 그래프</label>
-          </div>
-          <div id="dealChartWrap" class="chart-box"><canvas id="dealChart"></canvas></div>
-        </div>
+        <div id="dealChartNote" class="note" style="display:none"></div>
+        <div id="dealChartWrap" class="chart-box" style="display:none"><canvas id="dealChart"></canvas></div>
         <div id="dealSummary" class="note"></div>
         <div id="dealTable"></div>
       </div>
@@ -112,6 +115,30 @@
         <div id="regionTable"></div>
       </div>
     </div>
+
+    <div class="tab-panel" id="tab-groups">
+      <div class="card">
+        <div id="groupChips" class="chips"></div>
+        <div id="groupBody"></div>
+      </div>
+    </div>
+
+    <dialog id="groupDlg">
+      <form method="dialog" class="dlg-form">
+        <h2>관심 그룹에 담기</h2>
+        <div id="groupDlgItem"></div>
+        <label for="groupDlgArea">평형</label>
+        <select id="groupDlgArea"></select>
+        <label for="groupDlgSel">그룹</label>
+        <select id="groupDlgSel"></select>
+        <input id="groupDlgName" placeholder="새 그룹 이름 (예: 잠실 84)" maxlength="30">
+        <div id="groupDlgMsg" class="note err"></div>
+        <div class="pick-row">
+          <button type="button" id="groupDlgOk">담기</button>
+          <button value="cancel" class="secondary">취소</button>
+        </div>
+      </form>
+    </dialog>
 
     <div class="note foot">자료: 국토교통부 아파트 매매 실거래가(공공데이터포털). 계약일 기준이며 신고 기한(계약 후 30일) 때문에 최근 한 달은 계속 늘어납니다. 금액은 만원 단위 신고가, 평은 전용면적 기준(㎡÷3.3058).</div>
   </div>

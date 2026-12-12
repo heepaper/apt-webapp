@@ -56,3 +56,37 @@ test('단지 묶기·월별 요약·기간 최고 표시(해제 제외)', () => 
   const highs = C.markHighs(rows);
   assert.deepEqual([...highs].map((r) => r.p).sort(), [210000, 220000]);
 });
+
+test('필터: 단지명만 검색(띄어쓰기 무시)·평형 하나', () => {
+  const rows = [row({ a: '래미안 블레스티지', u: '개포동', ar: 84.97 }), row({ a: '개포자이', u: '개포동', ar: 59.9 }), row({ a: '개포자이', u: '개포동', ar: 84.5 })];
+  assert.equal(C.filterDeals(rows, { q: '개포', nameOnly: true }).length, 2);
+  assert.equal(C.filterDeals(rows, { q: '개포' }).length, 3);
+  assert.equal(C.filterDeals(rows, { q: '래미안블레', nameOnly: true }).length, 1);
+  assert.equal(C.filterDeals(rows, { areaType: 84 }).length, 2);
+  assert.equal(C.filterDeals(rows, { q: '자이', nameOnly: true, areaType: 84 }).length, 1);
+});
+
+test('관심 그룹: 새 그룹·담기·중복·최대 개수·빼기', () => {
+  const it = (k, t) => ({ lawd: '11710', k, a: k, t });
+  let r = C.addGroupItem([], null, '', it('A', 84));
+  assert.ok(r.error);
+  r = C.addGroupItem([], null, '잠실', it('A', 84), 'g1');
+  assert.equal(r.id, 'g1');
+  assert.deepEqual(r.groups, [{ id: 'g1', name: '잠실', items: [{ lawd: '11710', k: 'A', a: 'A', t: 84 }] }]);
+  const before = r.groups;
+  r = C.addGroupItem(before, 'g1', '', it('A', 84));
+  assert.ok(r.error); assert.equal(r.groups, before);
+  r = C.addGroupItem(before, 'g1', '', it('A', 59));
+  assert.equal(r.groups[0].items.length, 2);
+  assert.equal(before[0].items.length, 1); // 원본 그대로
+  let g = before;
+  for (let i = 0; i < C.GROUP_MAX - 1; i++) { g = C.addGroupItem(g, 'g1', '', it('B' + i, 84)).groups; }
+  assert.equal(g[0].items.length, C.GROUP_MAX);
+  assert.ok(C.addGroupItem(g, 'g1', '', it('Z', 84)).error);
+  g = C.removeGroupItem(g, 'g1', 0);
+  assert.equal(g[0].items.length, C.GROUP_MAX - 1);
+  assert.equal(g[0].items[0].k, 'B0');
+  assert.ok(C.matchItem(row({ k: 'A', ar: 84.97 }), it('A', 84)));
+  assert.ok(!C.matchItem(row({ k: 'A', ar: 59.9 }), it('A', 84)));
+  assert.ok(C.matchItem(row({ k: 'A', ar: 59.9 }), it('A', null)));
+});
