@@ -404,6 +404,23 @@
     return Object.keys(by).sort(function (a, b) { return by[b].length - by[a].length; }).slice(0, SERIES_COLORS.length)
       .map(function (k) { return { label: by[k][0].a, rows: by[k] }; });
   }
+  // 대출 기준선(억). 거래가 근처(18~32억)에 있으면 축에 넣고 점선으로 강조
+  var LOAN_LINE = 25;
+  var loanLinePlugin = {
+    id: 'loanLine',
+    afterDatasetsDraw: function (chart) {
+      var y = chart.scales.y; var area = chart.chartArea;
+      if (!y || LOAN_LINE < y.min || LOAN_LINE > y.max) { return; }
+      var py = y.getPixelForValue(LOAN_LINE); var ctx = chart.ctx; var color = css('--warn');
+      ctx.save();
+      ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.setLineDash([6, 4]);
+      ctx.beginPath(); ctx.moveTo(area.left, py); ctx.lineTo(area.right, py); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.font = 'bold 12px sans-serif'; ctx.fillStyle = color; ctx.textAlign = 'right'; ctx.textBaseline = 'bottom';
+      ctx.fillText(LOAN_LINE + '억 대출 기준', area.right - 4, py - 3);
+      ctx.restore();
+    },
+  };
   function drawSeries(key, canvasId, series) {
     destroy(key);
     series = series.filter(function (s) { return s.rows.length; });
@@ -419,13 +436,18 @@
       datasets.push({ type: 'line', label: single ? '월 중앙값' : s.label + ' 중앙값', data: C.monthlySeries(s.rows).map(function (m) { return { x: dateMs(m.ym + '-15'), y: C.toEok(m.medianPrice) }; }),
         borderColor: med, backgroundColor: med, pointRadius: single ? 2 : 0, borderWidth: single ? 2 : 1.5, cubicInterpolationMode: 'monotone' });
     });
+    var ys = []; series.forEach(function (s) { s.rows.forEach(function (r) { ys.push(C.toEok(r.p)); }); });
+    var minY = Math.min.apply(null, ys); var maxY = Math.max.apply(null, ys);
+    var showLoan = maxY >= LOAN_LINE - 7 && minY <= LOAN_LINE + 7;
     charts[key] = new Chart($(canvasId), {
       data: { datasets: datasets },
+      plugins: showLoan ? [loanLinePlugin] : [],
       options: {
         responsive: true, maintainAspectRatio: false, animation: false,
         scales: {
           x: { type: 'linear', ticks: { color: muted, callback: fmtTick, maxTicksLimit: 8 }, grid: { color: line } },
-          y: { ticks: { color: muted, callback: function (v) { return v + '억'; } }, grid: { color: line } },
+          y: { suggestedMin: showLoan ? Math.min(minY, LOAN_LINE - 0.5) : undefined, suggestedMax: showLoan ? Math.max(maxY, LOAN_LINE + 0.5) : undefined,
+            ticks: { color: muted, callback: function (v) { return v + '억'; } }, grid: { color: line } },
         },
         plugins: {
           legend: { labels: { color: muted, filter: function (it) { return single || !/중앙값$/.test(it.text); } } },
