@@ -54,6 +54,7 @@ tr.cancelled td { color: var(--muted); text-decoration: line-through; }
 .stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
 .stat .v { font-size: 18px; font-weight: 600; }
 .stat .l { color: var(--muted); font-size: 12px; }
+.chart-toggle { margin-left: auto; }
 .area-btns { display: flex; flex-wrap: wrap; gap: 4px; }
 .area-btns button { padding: 3px 10px; font-size: 13px; }
 .area-btns button:not(.on) { background: transparent; color: var(--accent); }

@@ -76,6 +76,13 @@
           </select>
           <label class="check"><input type="checkbox" id="dealCancelled"> 해제 거래 포함</label>
         </div>
+        <div id="dealSearchExtra" style="display:none">
+          <div class="pick-row">
+            <div id="dealAreaBtns" class="area-btns"></div>
+            <label class="check chart-toggle"><input type="checkbox" data-chart-toggle> 그래프</label>
+          </div>
+          <div id="dealChartWrap" class="chart-box"><canvas id="dealChart"></canvas></div>
+        </div>
         <div id="dealSummary" class="note"></div>
         <div id="dealTable"></div>
       </div>

@@ -4,12 +4,13 @@
   var C = window.AptCalc;
   var FAV_KEY = 'aptFavs';
   var LAST_KEY = 'aptLast';
+  var CHART_KEY = 'aptChartOn'; // 그래프 켜기/끄기(최근 거래 검색·단지 화면 공용)
   var PAGE = 200;
 
   var state = {
     lawd: null, name: '', months: 12,
     rows: [], loadedYms: [], failedYms: [],
-    tab: 'deals', dealLimit: PAGE, cxLimit: PAGE,
+    tab: 'deals', dealLimit: PAGE, cxLimit: PAGE, dealAreaType: null,
     complex: null, complexArea: null,
     loadSeq: 0,
   };
@@ -121,7 +122,7 @@
     var seq = ++state.loadSeq;
     state.lawd = lawd; state.name = name; state.months = months;
     state.rows = []; state.loadedYms = []; state.failedYms = [];
-    state.complex = null; state.dealLimit = PAGE; state.cxLimit = PAGE;
+    state.complex = null; state.dealLimit = PAGE; state.cxLimit = PAGE; state.dealAreaType = null;
     save(LAST_KEY, { lawd: lawd, name: name, months: months });
     renderFavs();
     var yms = C.ymList(months);
@@ -215,9 +216,39 @@
     return '<div class="table-wrap"><table><thead>' + head + '</thead><tbody>' + dealRowsHtml(rows.slice(0, limit), opts) + '</tbody></table></div>' + more;
   }
 
+  function chartOn() { return load(CHART_KEY, true) !== false; }
+  function syncChartToggles() {
+    Array.prototype.forEach.call(document.querySelectorAll('[data-chart-toggle]'), function (c) { c.checked = chartOn(); });
+  }
+
+  // 평형 버튼: 전체 + 전용㎡(소수점 버림)별, 거래 수
+  function areaCounts(rows) {
+    var areas = {};
+    rows.forEach(function (r) { if (!r.x) { var t = C.areaType(r.ar); areas[t] = (areas[t] || 0) + 1; } });
+    return areas;
+  }
+  // 평은 목록과 같게 반올림. 타입(84)은 84.00~84.99라 가운데(84.5)로 환산
+  function areaLabel(t) { return t + '㎡(' + Math.round((t + 0.5) / C.PYEONG) + '평)'; }
+
   function renderDeals() {
-    if (!state.lawd) { $('dealTable').innerHTML = '<div class="note">지역을 고르고 조회를 누르세요.</div>'; return; }
+    if (!state.lawd) { $('dealTable').innerHTML = '<div class="note">지역을 고르고 조회를 누르세요.</div>'; $('dealSearchExtra').style.display = 'none'; return; }
     var rows = C.sortDeals(C.filterDeals(state.rows, dealFilter()));
+    // 검색했을 때만: 평형 고르기 + 그래프(표 위)
+    var searching = $('dealSearch').value.trim() !== '';
+    $('dealSearchExtra').style.display = searching && rows.length ? '' : 'none';
+    destroy('deal');
+    if (searching && rows.length) {
+      var areas = areaCounts(rows);
+      var types = Object.keys(areas).map(Number).sort(function (a, b) { return a - b; });
+      if (state.dealAreaType != null && types.indexOf(state.dealAreaType) < 0) { state.dealAreaType = null; }
+      $('dealAreaBtns').innerHTML = '<button type="button" data-deal-area="" class="' + (state.dealAreaType == null ? 'on' : '') + '">전체</button>' +
+        types.map(function (t) {
+          return '<button type="button" data-deal-area="' + t + '" class="' + (t === state.dealAreaType ? 'on' : '') + '">' + areaLabel(t) + ' · ' + areas[t] + '건</button>';
+        }).join('');
+      if (state.dealAreaType != null) { rows = rows.filter(function (r) { return C.areaType(r.ar) === state.dealAreaType; }); }
+      $('dealChartWrap').style.display = chartOn() ? '' : 'none';
+      if (chartOn()) { drawDealChart('deal', 'dealChart', rows.filter(function (r) { return !r.x; })); }
+    }
     var valid = rows.filter(function (r) { return !r.x; });
     var med = C.median(valid.map(function (r) { return r.p; }));
     $('dealSummary').textContent = rows.length.toLocaleString('ko-KR') + '건' + (valid.length ? ' · 중앙값 ' + C.formatPrice(med) + '만원' : '');
@@ -277,10 +308,11 @@
     var fav = isFavComplex(state.lawd, state.complex);
     box.innerHTML =
       '<div class="pick-row" style="justify-content:space-between"><h2>' + esc(info.a) + ' <span class="sub">' + esc(info.u) + ' ' + esc(info.j) + (info.by ? ' · ' + info.by + '년 준공' : '') + '</span></h2>' +
-      '<span><button type="button" class="secondary small" id="cxFavBtn">' + (fav ? '★ 관심' : '☆ 관심') + '</button> ' +
+      '<span><label class="check"><input type="checkbox" data-chart-toggle' + (chartOn() ? ' checked' : '') + '> 그래프</label> ' +
+      '<button type="button" class="secondary small" id="cxFavBtn">' + (fav ? '★ 관심' : '☆ 관심') + '</button> ' +
       '<button type="button" class="secondary small" id="cxCloseBtn">닫기</button></span></div>' +
       '<div class="area-btns">' + types.map(function (t) {
-        return '<button type="button" data-area="' + t + '" class="' + (t === state.complexArea ? 'on' : '') + '">' + t + '㎡ (' + Math.round(t / C.PYEONG) + '평) · ' + areas[t] + '건</button>';
+        return '<button type="button" data-area="' + t + '" class="' + (t === state.complexArea ? 'on' : '') + '">' + areaLabel(t) + ' · ' + areas[t] + '건</button>';
       }).join('') + '</div>' +
       '<div class="stats">' +
       stat('최근 거래', sorted.length ? C.formatPrice(sorted[0].p) : '-', sorted.length ? fmtDate(sorted[0].d) + ' · ' + (sorted[0].f == null ? '' : sorted[0].f + '층') : '') +
@@ -288,11 +320,12 @@
       stat('기간 최저', prices.length ? C.formatPrice(Math.min.apply(null, prices)) : '-', '') +
       stat('거래 수', selValid.length + '건', state.months + '개월') +
       '</div>' +
-      '<div class="chart-box"><canvas id="cxChart"></canvas></div>' +
+      (chartOn() ? '<div class="chart-box"><canvas id="cxChart"></canvas></div>' : '') +
       '<div class="note">점: 거래 하나(해제 제외), 선: 월 중앙값. 동은 소유권 이전 등기가 끝난 거래에만 나옵니다(최근 거래는 비어 있을 수 있음). ' +
       '원본 확인: <a href="https://rt.molit.go.kr" target="_blank" rel="noopener">국토교통부 실거래가 공개시스템</a></div>' +
       dealTableHtml(C.sortDeals(sel), 9999, { noComplex: true });
-    drawComplexChart(selValid);
+    destroy('cx');
+    if (chartOn()) { drawDealChart('cx', 'cxChart', selValid); }
   }
   function stat(label, v, sub) {
     return '<div class="stat"><div class="l">' + esc(label) + '</div><div class="v">' + esc(v) + '</div><div class="sub">' + esc(sub) + '</div></div>';
@@ -303,19 +336,28 @@
   function dateMs(d) { return Date.parse(d + 'T00:00:00+09:00'); }
   function fmtTick(ms) { var k = new Date(ms + 9 * 3600 * 1000); return String(k.getUTCFullYear()).slice(2) + '.' + String(k.getUTCMonth() + 1).padStart(2, '0'); }
 
-  function drawComplexChart(rows) {
-    destroy('cx');
-    if (!window.Chart || !rows.length) { return; }
-    var accent = css('--accent'); var muted = css('--muted'); var line = css('--line'); var up = css('--up');
-    var pts = rows.map(function (r) { return { x: dateMs(r.d), y: C.toEok(r.p), r: r }; });
-    var monthly = C.monthlySeries(rows).map(function (m) { return { x: dateMs(m.ym + '-15'), y: C.toEok(m.medianPrice) }; });
-    charts.cx = new Chart($('cxChart'), {
-      data: {
-        datasets: [
-          { type: 'scatter', label: '거래', data: pts, backgroundColor: accent + '99', borderColor: accent, pointRadius: 4 },
-          { type: 'line', label: '월 중앙값', data: monthly, borderColor: up, backgroundColor: up, pointRadius: 2, cubicInterpolationMode: 'monotone' },
-        ],
-      },
+  // 거래 점 + 월 중앙값 선. 평형이 하나면 점(파랑)·선(빨강), 여럿이면 평형마다 같은 색으로 점+선(거래 많은 6개까지)
+  var SERIES_COLORS = ['#2563eb', '#dc2626', '#16a34a', '#9333ea', '#ea580c', '#0891b2'];
+  function drawDealChart(key, canvasId, rows) {
+    destroy(key);
+    if (!window.Chart || !rows.length || !$(canvasId)) { return; }
+    var muted = css('--muted'); var line = css('--line');
+    var areas = areaCounts(rows);
+    var types = Object.keys(areas).map(Number).sort(function (a, b) { return areas[b] - areas[a]; }).slice(0, SERIES_COLORS.length)
+      .sort(function (a, b) { return a - b; });
+    var datasets = [];
+    types.forEach(function (t, i) {
+      var list = rows.filter(function (r) { return C.areaType(r.ar) === t; });
+      var single = types.length === 1;
+      var dot = single ? css('--accent') : SERIES_COLORS[i];
+      var med = single ? css('--up') : SERIES_COLORS[i];
+      datasets.push({ type: 'scatter', label: single ? '거래' : areaLabel(t), data: list.map(function (r) { return { x: dateMs(r.d), y: C.toEok(r.p), r: r }; }),
+        backgroundColor: dot + '99', borderColor: dot, pointRadius: 4 });
+      datasets.push({ type: 'line', label: single ? '월 중앙값' : areaLabel(t) + ' 중앙값', data: C.monthlySeries(list).map(function (m) { return { x: dateMs(m.ym + '-15'), y: C.toEok(m.medianPrice) }; }),
+        borderColor: med, backgroundColor: med, pointRadius: single ? 2 : 0, borderWidth: single ? 2 : 1.5, cubicInterpolationMode: 'monotone' });
+    });
+    charts[key] = new Chart($(canvasId), {
+      data: { datasets: datasets },
       options: {
         responsive: true, maintainAspectRatio: false, animation: false,
         scales: {
@@ -323,10 +365,10 @@
           y: { ticks: { color: muted, callback: function (v) { return v + '억'; } }, grid: { color: line } },
         },
         plugins: {
-          legend: { labels: { color: muted } },
+          legend: { labels: { color: muted, filter: function (it) { return types.length === 1 || !/중앙값$/.test(it.text); } } },
           tooltip: { callbacks: { label: function (ctx) {
             var r = ctx.raw.r;
-            if (r) { return fmtDate(r.d) + ' ' + C.formatPrice(r.p) + ' · ' + (r.f == null ? '' : r.f + '층'); }
+            if (r) { return (r.a ? r.a + ' ' : '') + fmtDate(r.d) + ' ' + C.formatPrice(r.p) + ' · ' + areaLabel(C.areaType(r.ar)) + (r.f == null ? '' : ' · ' + r.f + '층'); }
             return '중앙값 ' + ctx.raw.y + '억';
           }, title: function (items) { return fmtTick(items[0].raw.x); } } },
         },
@@ -398,7 +440,18 @@
       var b = ev.target.closest('[data-tab]'); if (b) { showTab(b.getAttribute('data-tab')); }
     });
     ['dealSearch', 'dealArea', 'dealCancelled'].forEach(function (id) {
-      $(id).addEventListener(id === 'dealSearch' ? 'input' : 'change', function () { state.dealLimit = PAGE; renderDeals(); });
+      $(id).addEventListener(id === 'dealSearch' ? 'input' : 'change', function () {
+        state.dealLimit = PAGE;
+        if (id === 'dealSearch') { state.dealAreaType = null; }
+        renderDeals();
+      });
+    });
+    document.addEventListener('change', function (ev) {
+      if (!ev.target.matches('[data-chart-toggle]')) { return; }
+      save(CHART_KEY, ev.target.checked);
+      syncChartToggles();
+      renderDeals();
+      if (state.complex) { renderComplexDetail(); }
     });
     ['cxSearch', 'cxSort'].forEach(function (id) {
       $(id).addEventListener(id === 'cxSearch' ? 'input' : 'change', function () { state.cxLimit = PAGE; renderComplexes(); });
@@ -410,6 +463,8 @@
         if (more.getAttribute('data-more') === 'cx') { state.cxLimit += PAGE; renderComplexes(); } else { state.dealLimit += PAGE; renderDeals(); }
         return;
       }
+      var dArea = ev.target.closest('[data-deal-area]');
+      if (dArea) { var v = dArea.getAttribute('data-deal-area'); state.dealAreaType = v === '' ? null : Number(v); state.dealLimit = PAGE; renderDeals(); return; }
       var area = ev.target.closest('[data-area]'); if (area) { state.complexArea = Number(area.getAttribute('data-area')); renderComplexDetail(); return; }
       if (ev.target.id === 'cxCloseBtn') { state.complex = null; $('complexDetail').style.display = 'none'; destroy('cx'); return; }
       if (ev.target.id === 'cxFavBtn') {
@@ -444,6 +499,7 @@
   document.addEventListener('DOMContentLoaded', function () {
     fillSido();
     fillSgg($('sidoSel').value);
+    syncChartToggles();
     bind();
     start();
   });
