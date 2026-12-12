@@ -18,8 +18,8 @@ test('중앙값·평당가·면적 타입', () => {
   assert.equal(C.median([4, 1, 2, 3]), 2.5);
   assert.equal(C.median([]), null);
   assert.equal(Math.round(C.pricePerPyeong(row({ ar: 3.3058 * 25, p: 100000 }))), 4000);
-  assert.equal(C.areaType(59.98), 60);
-  assert.equal(C.areaType(84.97), 85);
+  assert.equal(C.areaType(59.98), 59);
+  assert.equal(C.areaType(84.97), 84);
 });
 
 test('계약월 목록(한국 시간, 최근 달 먼저, 해 넘김)', () => {
@@ -50,7 +50,7 @@ test('단지 묶기·월별 요약·기간 최고 표시(해제 제외)', () => 
   const a = cx.find((c) => c.k === 'A');
   assert.equal(a.count, 4);
   assert.equal(a.last.p, 220000);
-  assert.deepEqual(a.areaTypes, [85]);
+  assert.deepEqual(a.areaTypes, [84]);
   const m = C.monthlySeries(rows);
   assert.deepEqual(m.map((x) => [x.ym, x.count, x.medianPrice]), [['2026-09', 1, 200000], ['2026-10', 1, 210000], ['2026-11', 3, 205000]]);
   const highs = C.markHighs(rows);

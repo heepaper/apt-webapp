@@ -27,8 +27,8 @@
   // 전용 평당가(만원)
   function pricePerPyeong(row) { return row.ar ? row.p / pyeong(row.ar) : null; }
 
-  // 면적 타입: 전용㎡ 반올림 정수(59.98 -> 60, 84.97 -> 85). 같은 단지 같은 타입끼리 묶는 용도
-  function areaType(ar) { return Math.round(ar); }
+  // 면적 타입: 전용㎡ 소수점 버림(59.98 -> 59, 84.97 -> 84 - 흔히 부르는 '84㎡'). 같은 단지 같은 타입끼리 묶는 용도
+  function areaType(ar) { return Math.floor(ar); }
 
   function ymList(months, nowMs) {
     var k = new Date((nowMs == null ? Date.now() : nowMs) + 9 * 3600 * 1000);

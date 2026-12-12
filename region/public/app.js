@@ -289,7 +289,8 @@
       stat('거래 수', selValid.length + '건', state.months + '개월') +
       '</div>' +
       '<div class="chart-box"><canvas id="cxChart"></canvas></div>' +
-      '<div class="note">점: 거래 하나(해제 제외), 선: 월 중앙값</div>' +
+      '<div class="note">점: 거래 하나(해제 제외), 선: 월 중앙값. 동은 소유권 이전 등기가 끝난 거래에만 나옵니다(최근 거래는 비어 있을 수 있음). ' +
+      '원본 확인: <a href="https://rt.molit.go.kr" target="_blank" rel="noopener">국토교통부 실거래가 공개시스템</a></div>' +
       dealTableHtml(C.sortDeals(sel), 9999, { noComplex: true });
     drawComplexChart(selValid);
   }

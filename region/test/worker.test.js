@@ -38,6 +38,26 @@ test('거래 정규화: 금액(콤마)·면적·날짜·해제·직거래·단�
   assert.equal(n.k, '11680|개포동|12|테스트아파트');
   assert.equal(n.x, undefined); // 공백(' ')은 해제 아님
   assert.equal(n.g, undefined);
+  assert.equal(normalizeItem(item({ aptDong: '-' })).dn, undefined); // '-'도 빈 칸
+  assert.equal(normalizeItem(item({ dealAmount: ' ' })), null);    // 금액 없음 -> 버림
+  assert.equal(normalizeItem(item({ excluUseAr: '' })), null);
+  assert.equal(normalizeItem(item({ dealDay: '' })), null);
+});
+
+test('항목 이름이 예상과 다르면(쓸 수 있는 행이 0개) 받은 항목 이름을 담아 오류', async () => {
+  resetMemo();
+  const env = baseEnv();
+  const fetchImpl = async () => new Response(tradeXml([{ 거래금액: '1,000', 아파트: 'X', 년: '2026' }]));
+  const res = await get('/api/trades?lawd=11680&ym=202611', env, fetchImpl);
+  const b = await res.json();
+  assert.equal(b.code, 'bad_response');
+  assert.match(b.error, /받은 항목: 거래금액, 아파트, 년/);
+  assert.equal(env.APT_CACHE.store.size, 0);
+  // 일부만 못 쓰면 버리고 dropped로 알림
+  resetMemo();
+  const ok = await (await get('/api/trades?lawd=11680&ym=202610', env, async () => new Response(tradeXml([item({}), item({ dealAmount: '' })])))).json();
+  assert.equal(ok.rows.length, 1);
+  assert.equal(ok.dropped, 1);
 });
 
 test('서비스키: 인코딩 키·디코딩 키 어느 쪽이든 한 번만 인코딩', () => {

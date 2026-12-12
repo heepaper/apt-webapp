@@ -56,7 +56,7 @@ export function parseResponse(xml) {
   }
   // 무료 CPU 10ms 안에 들도록 정규식 하나로 훑는다: <item>에서 새 객체, <태그>값 은 그 객체에(닫는 태그는 확인 안 함 - 값에 '<'는 없다)
   const items = [];
-  const tagRe = /<(\w+)>([^<]*)/g;
+  const tagRe = /<([^\s>/!?]+)>([^<]*)/g; // 태그 이름은 영문만이 아닐 수 있다(옛 버전은 '거래금액' 같은 한글)
   let cur = null;
   let m;
   const start = text.indexOf('<items>');
@@ -70,15 +70,17 @@ export function parseResponse(xml) {
 
 const pad2 = (n) => String(n).padStart(2, '0');
 const num = (s) => { const v = Number(String(s || '').replace(/,/g, '').trim()); return Number.isFinite(v) ? v : null; };
-const str = (s) => (s == null ? '' : unescapeXml(String(s)).trim());
+// 빈 칸은 ' ' 또는 '-'로 온다
+const str = (s) => { const v = s == null ? '' : unescapeXml(String(s)).trim(); return v === '-' ? '' : v; };
 
-// 한 거래를 화면용 작은 객체로. 금액은 만원, 면적은 ㎡.
+// 한 거래를 화면용 작은 객체로. 금액은 만원, 면적은 ㎡. 계약일·금액·면적 중 하나라도 없으면 null(버림).
 export function normalizeItem(it) {
   const y = num(it.dealYear); const mo = num(it.dealMonth); const d = num(it.dealDay);
+  if (!y || !mo || !d || !num(it.dealAmount) || !num(it.excluUseAr)) { return null; }
   const apt = str(it.aptNm); const umd = str(it.umdNm); const jibun = str(it.jibun);
   const sgg = str(it.sggCd);
   const row = {
-    d: y && mo && d ? `${y}-${pad2(mo)}-${pad2(d)}` : '',
+    d: `${y}-${pad2(mo)}-${pad2(d)}`,
     u: umd,
     a: apt,
     j: jibun,
@@ -156,6 +158,17 @@ async function fetchAllPages(service, lawd, ym, env, fetchImpl) {
   return { totalCount: first.totalCount, items };
 }
 
+// 정규화하고 못 쓰는 행은 버린다. 거래가 왔는데 하나도 못 쓰면 응답 항목 이름이 예상과 다른 것 -
+// 조용히 빈 화면을 보여 주지 않고 실제 항목 이름을 담아 오류로(src/molit.js normalizeItem의 이름을 고칠 것)
+export function toRows(items) {
+  const rows = [];
+  for (const it of items) { const r = normalizeItem(it); if (r) { rows.push(r); } }
+  if (items.length && !rows.length) {
+    throw new MolitError(`응답 항목 이름이 예상과 다릅니다 - 받은 항목: ${Object.keys(items[0]).join(', ')}`, 'bad_response');
+  }
+  return { rows, dropped: items.length - rows.length };
+}
+
 // 서비스 두 개 중 활용신청된 쪽으로 받는다
 export async function fetchMonth(lawd, ym, env, fetchImpl = fetch) {
   const order = memo.service ? [memo.service, ...SERVICES.filter((s) => s.id !== memo.service.id)] : SERVICES;
@@ -164,7 +177,7 @@ export async function fetchMonth(lawd, ym, env, fetchImpl = fetch) {
     try {
       const r = await fetchAllPages(s, lawd, ym, env, fetchImpl);
       memo.service = s;
-      return { service: s.id, totalCount: r.totalCount, rows: r.items.map(normalizeItem) };
+      return { service: s.id, totalCount: r.totalCount, ...toRows(r.items) };
     } catch (e) {
       lastErr = e;
       if (!(e instanceof MolitError) || (e.code !== 'access_denied' && e.code !== 'bad_key')) { throw e; }
@@ -183,7 +196,7 @@ export async function getMonthText(lawd, ym, env, ctx, fetchImpl = fetch, nowMs 
     if (hit) { return { text: hit, cached: true }; }
   }
   const r = await fetchMonth(lawd, ym, env, fetchImpl);
-  const text = JSON.stringify({ lawd, ym, fetchedAt: new Date(nowMs).toISOString(), service: r.service, totalCount: r.totalCount, rows: r.rows });
+  const text = JSON.stringify({ lawd, ym, fetchedAt: new Date(nowMs).toISOString(), service: r.service, totalCount: r.totalCount, dropped: r.dropped, rows: r.rows });
   if (env.APT_CACHE) {
     const put = env.APT_CACHE.put(key, text, { expirationTtl: isRecentMonth(ym, nowMs) ? RECENT_TTL_S : OLD_TTL_S });
     if (ctx && ctx.waitUntil) { ctx.waitUntil(put); } else { await put; }
