@@ -1,0 +1,58 @@
+# region/ 폴더(지역 전체 실거래가)를 main 푸시 때 테스트하고 Cloudflare Workers(apt-realprice)에 배포한다. Stocks_Sumary_webapp deploy-cloudflare.yml과 같은 방식.
+# 필요한 저장소 Secrets(Settings -> Secrets and variables -> Actions):
+#   CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID - Stocks_Sumary_webapp과 같은 계정(토큰은 "Cloudflare Workers 편집" 템플릿)
+#   MOLIT_SERVICE_KEY - 공공데이터포털 서비스키(일반 인증키, 인코딩·디코딩 어느 쪽이든)
+#   APT_LOGIN_PASSWORD - 화면 로그인 비밀번호(없으면 데이터는 잠긴 채로 배포)
+# Cloudflare Secrets가 없으면 테스트만 하고 배포는 건너뛴다(실패로 표시하지 않음).
+name: Deploy apt-realprice
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'region/**'
+      - '.github/workflows/deploy-region.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-apt-realprice
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: region
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      MOLIT_SERVICE_KEY: ${{ secrets.MOLIT_SERVICE_KEY }}
+      APT_LOGIN_PASSWORD: ${{ secrets.APT_LOGIN_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: region/package-lock.json
+      - run: npm ci
+      - run: npm test
+
+      - name: Check Cloudflare secrets
+        id: cf
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::notice::Cloudflare Secrets(CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID)가 없어 배포를 건너뜀"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Deploy apt-realprice
+        if: steps.cf.outputs.ready == 'true'
+        run: |
+          umask 077
+          node -e 'const s = {}; if (process.env.APT_LOGIN_PASSWORD) s.LOGIN_PASSWORD = process.env.APT_LOGIN_PASSWORD; if (process.env.MOLIT_SERVICE_KEY) s.MOLIT_SERVICE_KEY = process.env.MOLIT_SERVICE_KEY; require("fs").writeFileSync(process.env.RUNNER_TEMP + "/secrets.json", JSON.stringify(s))'
+          npx wrangler deploy --secrets-file "$RUNNER_TEMP/secrets.json"
+          rm -f "$RUNNER_TEMP/secrets.json"

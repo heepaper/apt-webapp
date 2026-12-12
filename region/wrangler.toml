@@ -1,0 +1,24 @@
+# 아파트 실거래가 화면. 배포: GitHub Actions(저장소 루트 .github/workflows/deploy-region.yml) - main 푸시 때 테스트 후 배포.
+# 구조는 Stocks_Sumary_webapp의 Stock-Cloudflare(stock-summary)와 같다: 정적 화면은 public/, /api/*만 Worker 코드.
+name = "apt-realprice"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+
+# 시군구 x 계약월 하나당 키 하나(최근 3개월 12시간, 그 이전 30일). id 없이 두면 첫 배포 때 자동 생성.
+# 무료 쓰기 한도(하루 1,000번)는 같은 계정의 다른 Worker(stock-*)와 나눠 쓴다 - 처음 보는 지역·달에만 쓴다.
+[[kv_namespaces]]
+binding = "APT_CACHE"
+
+# 틀린 비밀번호는 IP당 1분 5번(namespace_id는 계정 안에서 stock-summary의 1001과 겹치지 않게)
+[[ratelimits]]
+name = "LOGIN_LIMITER"
+namespace_id = "1002"
+simple = { limit = 5, period = 60 }
+
+# 비밀값(배포 때 GitHub Secrets에서 넣음): LOGIN_PASSWORD(APT_LOGIN_PASSWORD), MOLIT_SERVICE_KEY(공공데이터포털 서비스키)
