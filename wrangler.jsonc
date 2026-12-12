@@ -1,0 +1,35 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "apt-webapp",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-12",
+  "observability": {
+    "enabled": true,
+    "traces": { "enabled": true }
+  },
+  // 매일 한국 시간 오전 7시(UTC 22시)에 최근 몇 달치를 다시 받아 저장해요.
+  "triggers": { "crons": ["0 22 * * *"] },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "apt-webapp-db",
+      // `npx wrangler d1 create apt-webapp-db` 로 만든 뒤 나온 id로 바꿔 주세요.
+      "database_id": "00000000-0000-0000-0000-000000000000"
+    }
+  ],
+  "vars": {
+    // 국토부 아파트 매매 실거래가 상세 자료 API
+    "MOLIT_URL": "https://apis.data.go.kr/1613000/RTMSDataSvcAptTradeDev/getRTMSDataSvcAptTradeDev",
+    // 송파구 법정동코드 앞 5자리
+    "LAWD_CD": "11710",
+    // 단지 이름에 이 글자가 들어간 거래만 저장해요.
+    "APT_NAME": "레이크팰리스",
+    // 비워 두면 동 이름으로 거르지 않아요.
+    "UMD_NAME": "잠실동",
+    // 매일 다시 받는 개월 수 (신고 기한 30일 + 해제 신고 반영)
+    "REFRESH_MONTHS": "3"
+  }
+  // 비밀값은 여기에 쓰지 말고 아래 명령으로 넣어요.
+  //   npx wrangler secret put MOLIT_KEY     (공공데이터포털 일반 인증키, Decoding 값)
+  //   npx wrangler secret put ADMIN_TOKEN   (수동 갱신 API용 아무 긴 문자열)
+}
